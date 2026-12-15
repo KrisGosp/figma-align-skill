@@ -1,0 +1,15 @@
+{
+  "name": "figma-align",
+  "owner": { "name": "KrisGosp" },
+  "metadata": {
+    "description": "Figma alignment check and fix loop for PixiJS games."
+  },
+  "plugins": [
+    {
+      "name": "pixi-figma-align",
+      "source": "./",
+      "description": "Check and fix the alignment of a PixiJS game against Figma frames: captures every screen at the design size, measures every PIXI object (position and size), fixes the layout values, and proves it with before / after overlays.",
+      "version": "0.1.0"
+    }
+  ]
+}

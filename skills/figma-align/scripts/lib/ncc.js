@@ -450,7 +450,8 @@ function verdict(r) {
     if (r.second > r.score - 0.015 && r.score < 0.97) return 'ambiguous';
     const d = Math.hypot(r.dx, r.dy);
     const size = Math.abs(r.scale - 1) >= 0.02;
-    if (d <= 2 && !size) return r.score >= 0.75 ? 'ok' : 'ok (weak)';
+    // layout values are whole px: from 0.5 px a 1 px edit brings the object closer, so it counts as a difference
+    if (d <= 0.5 && !size) return r.score >= 0.75 ? 'ok' : 'ok (weak)';
     if (d <= 5 && !size) return 'minor';
     return 'off';
 }

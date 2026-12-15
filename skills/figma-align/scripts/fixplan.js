@@ -1,5 +1,5 @@
 // Turns the findings of a compared run into layout edits: <run dir>/fixplan.json.
-// Usage: node fixplan.js <run dir> [--min-score 0.75] [--min-px 1.5] [--min-size 0.02] [--accepted <accepted.json>] [--ledger <ledger.json>]
+// Usage: node fixplan.js <run dir> [--min-score 0.75] [--min-px 0.5] [--min-size 0.02] [--accepted <accepted.json>] [--ledger <ledger.json>]
 // The views and how each resolves a holder's buckets come from the config (views, layout.resolve).
 //
 // For every game object that is off (score >= min-score, |dx| or |dy| >= min-px) in one or more screens:
@@ -25,7 +25,7 @@ const argv = process.argv.slice(2);
 const opt = (k, d) => (argv.indexOf(k) >= 0 ? argv[argv.indexOf(k) + 1] : d);
 const runDir = argv.find((a, i) => !a.startsWith('--') && !(i > 0 && argv[i - 1].startsWith('--')));
 if (!runDir) {
-    console.error('usage: node fixplan.js <run dir> [--min-score 0.75] [--min-px 1.5] [--accepted f] [--ledger f]');
+    console.error('usage: node fixplan.js <run dir> [--min-score 0.75] [--min-px 0.5] [--accepted f] [--ledger f]');
     process.exit(1);
 }
 const { loadConfig, readJSON, resolveBucket, ownBucket, readsBefore } = require('./lib/config');
@@ -36,7 +36,7 @@ if (!CFG.layout) {
 }
 const LAYOUT = CFG.layout;
 const minScore = Number(opt('--min-score', 0.75));
-const minPx = Number(opt('--min-px', 1.5));
+const minPx = Number(opt('--min-px', 0.5));
 const minSize = Number(opt('--min-size', 0.02));
 const SIZE_SIDE = 30; // the same as align.js: smaller objects are not measured in size
 const rnd = (v) => Math.round(v * 10000) / 10000;

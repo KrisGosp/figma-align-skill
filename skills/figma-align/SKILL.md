@@ -50,6 +50,11 @@ The user gives frame links (`figma.com/design/<fileKey>/...?node-id=<a>-<b>`, no
 `texts`, and game macros (`forceExpr`, `unforceExpr`, `spinMatch`, `storeExpr`). Each capture: `state`, `frames:
 {<view>: <frame id>}`, optional `alt` (other variants of the screen), `steps` (how to get there from the previous
 capture), `settle` (ms before the capture), `fresh: true` (starts a new chain = a new game session), `views`.
+- **Baseline first.** Before mapping states, list every feature the frames show that the game decides at runtime: a
+  forced result, multipliers or lucky numbers, bonus state, toggles, settings. Find how the project's dev tools set
+  each one (a store, a debug panel, a URL parameter) and replicate it exactly: game-wide in the plan's `baseline`
+  (steps run at the start of every chain, before its first capture), per screen in the capture's `steps`. A
+  design state the game is not in makes every comparison of that screen meaningless.
 - Map every frame to a capture by what it shows (name + picture). A frame for a screen the plan lacks: add a capture
   (learn object names with a short discovery capture: the `cap_*.json` dump lists every object's label path).
 - Values the design shows (balance, scores, names) differ from the running session. Put the design's sample values
@@ -63,7 +68,8 @@ capture), `settle` (ms before the capture), `fresh: true` (starts a new chain = 
   named differently), and ignore the part that holds the value, not the panel around it: an ignored panel's own
   offset is never checked (the `_overlay.png` still shows it).
 
-Plan macros (besides the step types below): `waitIdle`, `untilState {state: regex}`, `force {n}`, `unforce`, `spin`,
+Plan macros (besides the step types below): any `<type>Expr` of the plan is a step type `<type>` with `{field}` filled
+from the step (objects as JSON), e.g. `luckyExpr` + `{ "type": "lucky", "numbers": { "6": 250 } }`; `waitIdle`, `untilState {state: regex}`, `force {n}`, `unforce`, `spin`,
 `subject {name, value}`, `untilSound {sound: regex, click}` (needs `page.soundExpr`), `clickCenter`.
 `clickObj {match, at}`: `at` = [fx, fy] inside the object's box, per view as `{<view>: [fx, fy]}`, or `"$name"` from
 the plan's `values`.
@@ -99,7 +105,8 @@ only when the match clearly improves at that size (gain >= 0.05; noise stays und
 **Review** every comparison's `_marks.png` and `_sheet.png` (the numbers are evidence, not the verdict). Drop false
 positives and record each in `$W/accepted.json` (`[{ "match": "<regex on the path>", "views": [...], "states":
 [...], "reason": "..." }]`) so it does not come back: `compare.js` reads `accepted.json` next to the plan and keeps
-those items out of `_marks.png` / `_sheet.png` and the counts (listed apart, still measured). A false positive that
+those items, and the classified entries (`kind`) of `$W/notes.json`, out of `_marks.png` / `_sheet.png` and the counts:
+the report folds them, the live values (`_values.png`) and the ignored elements into one WON'T FIX section. A false positive that
 every screen will have (a live value, random art) belongs in the plan's `ignore` instead.
 - live or session values: amounts, history, clock, ids, counters, currency (unless set by `texts`);
 - random or animated art: spinning reels / wheels, particles, background animation;
@@ -115,7 +122,7 @@ or wording in the same place.
 
 **Plan the fixes** (skip in report-only projects):
 ```
-node $S/fixplan.js $W/runs/<run> --accepted $W/accepted.json --ledger $W/ledger.json [--min-px 1.5] [--min-score 0.75] [--min-size 0.02]
+node $S/fixplan.js $W/runs/<run> --accepted $W/accepted.json --ledger $W/ledger.json [--min-px 0.5] [--min-score 0.75] [--min-size 0.02]
 ```
 **Size first.** An object whose size is off by >= 2% gets a size edit, not a position edit: the new value is the old
 one / scale (`fontSize` in whole px, `scale` to 3 decimals), bound through the dump's `sz` links (a holder resolving to
@@ -124,7 +131,7 @@ a scale value and that scale explains the offsets of the objects measured inside
 each child by (1 - 1/f) x its distance from the origin), the ancestor is scaled instead. Objects measured at the right
 size vote "no change". In the same iteration nothing inside a size-edited object is moved (`DROPPED ... the size goes
 first`): positions are measured again after the rebuild. A font change under half a px is escalated.
-**Positions:** for each object off by >= 1.5 px (score >= 0.75), grouped over screens per view, it binds the axis to
+**Positions:** for each object off by >= 0.5 px (score >= 0.75; layout values are whole px, so from 0.5 px a 1 px edit gets closer), grouped over screens per view, it binds the axis to
 the value that positions it: `probe` (measured at capture time: the holder was nudged and the object moved),
 `static` (a holder resolves to exactly the object's x / y), or `ancestor <name>` (move the parent). It then simulates
 the config's `layout.resolve` for every view and picks bucket edits that give each measured view its change and keep

@@ -167,7 +167,7 @@ function align(o) {
             if (!COL[it.verdict]) continue;
             if (src === 'A' && it.verdict !== 'not found' && resB.some((b) => (b.verdict === 'off' || b.verdict === 'minor') && b.i === it.gameI)) continue;
             const acc = acceptedFor(it.path || it.name);
-            if (acc) it.accepted = acc.reason || 'accepted';
+            if (acc) Object.assign(it, { accepted: acc.reason || acc.note || 'accepted' }, acc.kind ? { kind: acc.kind } : {});
             flagged.push([src, it]);
         }
     }
@@ -265,7 +265,7 @@ function align(o) {
         figmaElements: count(resA),
         gameObjects: count(resB),
         ignored: { figma: ignored.figma.length, game: ignored.game.length, figmaLayers: fold(ignored.figma, ' / '), gameObjects: fold(ignored.game, '/') },
-        flagged: flagged.map(([src, it]) => ({ mark: it.mark, src: src === 'A' ? 'figma' : 'game', ...pick(it, ['accepted', 'verdict', 'dx', 'dy', 'scale', 'score', 'second', 'path', 'name', 'cls', 'tex', 'text', 'gameObj', 'gameI', 'figmaEl', 'x', 'y', 'w', 'h', 'i', 'p', 'lx', 'ly', 'ps', 'anc', 'rot', 'owner', 'cfg', 'pr', 'sz', 'sc', 'fs', 'sizeGain']) })),
+        flagged: flagged.map(([src, it]) => ({ mark: it.mark, src: src === 'A' ? 'figma' : 'game', ...pick(it, ['accepted', 'kind', 'verdict', 'dx', 'dy', 'scale', 'score', 'second', 'path', 'name', 'cls', 'tex', 'text', 'gameObj', 'gameI', 'figmaEl', 'x', 'y', 'w', 'h', 'i', 'p', 'lx', 'ly', 'ps', 'anc', 'rot', 'owner', 'cfg', 'pr', 'sz', 'sc', 'fs', 'sizeGain']) })),
         values: values.map((p) => pick(p, ['path', 'text', 'x', 'y', 'w', 'h'])),
         A: resA,
         B: resB,

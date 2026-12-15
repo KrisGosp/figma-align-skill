@@ -67,6 +67,12 @@ function expand(step0, view) {
     if (t === 'unforce') return [{ type: 'eval', expression: plan.unforceExpr }];
     if (t === 'spin') return [{ type: 'clickObj', match: plan.spinMatch, after: step.after || 300 }];
     if (t === 'subject') return [{ type: 'eval', expression: `(() => { const s = (${plan.storeExpr}).subjects[${JSON.stringify(step.name)}]; s.next(${JSON.stringify(step.value)}); return ${JSON.stringify(step.name)} + ' <- ' + JSON.stringify(${JSON.stringify(step.value)}); })()`, after: step.after }];
+    // any other plan macro: "<type>Expr" with {field} filled from the step (objects as JSON), e.g. a "lucky" step
+    // { "type": "lucky", "numbers": { "6": 250 } } runs the plan's luckyExpr with {numbers} = {"6":250}
+    if (typeof plan[t + 'Expr'] === 'string' && !['ready', 'state', 'idle', 'store'].includes(t)) {
+        const fill = (m, k) => (step[k] === undefined ? m : typeof step[k] === 'object' ? JSON.stringify(step[k]) : String(step[k]));
+        return [{ type: 'eval', expression: plan[t + 'Expr'].replace(/\{(\w+)\}/g, fill), after: step.after }];
+    }
     if (t === 'clickCenter') return [{ type: 'clickEval', expression: `({ x: innerWidth / 2, y: innerHeight / 2 })`, after: step.after }];
     if (t === 'untilSound') {
         if (!HOOK) throw new Error('untilSound needs page.soundExpr in the config');
@@ -126,7 +132,12 @@ function chainSteps(chain, view) {
     const wanted = chain.filter((c) => viewsOf(c).includes(view) && (!only || only.includes(c.state)));
     if (!wanted.length) return null;
     const last = chain.indexOf(wanted[wanted.length - 1]);
+    // the baseline: the game set up like the design (forced features, multipliers, settings) before the first capture
     const steps = [];
+    if (plan.baseline && plan.baseline.length) {
+        steps.push({ type: 'eval', expression: `'--- baseline'` });
+        for (const st of JSON.parse(JSON.stringify(plan.baseline))) steps.push(...expand(st, view));
+    }
     for (const c of chain.slice(0, last + 1)) {
         steps.push({ type: 'eval', expression: `'--- ${c.state}'` });
         const s = (c.stepsByView && c.stepsByView[view]) || c.steps || [];

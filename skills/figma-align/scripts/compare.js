@@ -36,7 +36,12 @@ const framePng = (id) => path.join(figmaDir, 'frames', id.replace(':', '-') + '.
 // plan.ignore: a regex or a list of regexes (game paths and Figma layer paths) for what can never match the design
 const ignore = plan.ignore ? [].concat(plan.ignore).map((r) => `(?:${r})`).join('|') : null;
 // reviewed false positives: kept out of the review images (default: accepted.json next to the plan)
-const acceptedFile = opt('--accepted') || path.join(path.dirname(path.resolve(planFile)), 'accepted.json');
+// won't fix: accepted.json plus the classified entries ("kind") of the game's notes.json, both next to the plan
+const gameDir = path.dirname(path.resolve(planFile));
+const fromFile = (f) => (fs.existsSync(f) ? readJSON(f) : []);
+const wontFix = fromFile(opt('--accepted') || path.join(gameDir, 'accepted.json')).concat(fromFile(path.join(gameDir, 'notes.json')).filter((n) => n.kind));
+const acceptedFile = path.join(outDir, '_wontfix.json');
+fs.writeFileSync(acceptedFile, JSON.stringify(wontFix, null, 1));
 
 // ---------- the comparisons to make
 const tasks = [];
@@ -158,12 +163,18 @@ td,th{border:1px solid #444;padding:3px 7px;text-align:left;vertical-align:top}t
             h += `<tr><td>${f.mark || ''}</td><td class="${cls}">${f.verdict}</td><td>${fmt(f.dx)}</td><td>${fmt(f.dy)}</td><td>${f.scale && f.scale !== 1 ? f.scale : ''}</td><td>${f.score ?? ''}</td><td>${f.src === 'game' ? esc(f.path) : 'figma: ' + esc(f.path)}</td><td class="small">${esc(cfg)}</td></tr>`;
         }
         h += '</table>';
-        const acc = r.flagged.filter((f) => f.accepted);
-        if (acc.length) h += `<details class="small"><summary>${acc.length} accepted (accepted.json), not in the images</summary>${acc.map((f) => `${f.verdict} ${esc(f.path)}: ${esc(f.accepted)}`).join('<br>')}</details>`;
-        const ig = r.ignored;
-        if (ig.figma || ig.game) h += `<details class="small"><summary>ignored by the plan, not measured: ${ig.figma} Figma layers, ${ig.game} game objects</summary>Figma: ${esc(ig.figmaLayers.join(', ') || '-')}<br>game: ${esc(ig.gameObjects.join(', ') || '-')}</details>`;
         const img = (s) => (fs.existsSync(path.join(outDir, r.tag + s)) ? `<a href="compare/${r.tag}${s}"><img src="compare/${r.tag}${s}"></a>` : '');
-        h += `<div class="imgs">${img('_overlay.png')}${img('_marks.png')}${img('_diff.png')}</div>${img('_side.png')}${img('_sheet.png')}${img('_values.png')}`;
+        h += `<div class="imgs">${img('_overlay.png')}${img('_marks.png')}${img('_diff.png')}</div>${img('_side.png')}${img('_sheet.png')}`;
+        // WON'T FIX: what can never match or was classified, folded away (still measured, no crops)
+        const acc = r.flagged.filter((f) => f.accepted), ig = r.ignored;
+        const n = acc.length + r.values + ig.figma + ig.game;
+        if (n) {
+            h += `<details class="small"><summary>WON'T FIX: ${acc.length} classified, ${r.values} live values, ${ig.figma + ig.game} ignored</summary>`;
+            if (acc.length) h += '<table><tr><th>reason</th><th>verdict</th><th>object</th><th>why</th></tr>' + acc.map((f) => `<tr><td>${esc(f.kind || 'accepted')}</td><td>${f.verdict}</td><td>${esc(f.path)}</td><td>${esc(f.accepted)}</td></tr>`).join('') + '</table>';
+            if (ig.figma || ig.game) h += `<p>ignored by the plan, not measured. Figma: ${esc(ig.figmaLayers.join(', ') || '-')}; game: ${esc(ig.gameObjects.join(', ') || '-')}</p>`;
+            if (r.values) h += `<p>live values (not compared; Figma | game):</p>${img('_values.png')}`;
+            h += '</details>';
+        }
     }
     fs.writeFileSync(path.join(runDir, 'report.html'), h + '</body></html>');
 }

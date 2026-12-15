@@ -108,7 +108,9 @@ for (const c of plan.captures || []) {
 const split = opt('--split') || 'views';
 fs.mkdirSync(runDir, { recursive: true });
 for (const f of fs.readdirSync(runDir)) if (/^scenario_.*\.json$/.test(f)) fs.rmSync(path.join(runDir, f));
-const profiles = path.resolve(runDir, '..', 'profiles');
+// Chrome profiles (a warm cache, reused by every run of the game) live in the system temp folder, not the workspace:
+// Chrome locks down their permissions, so they cannot always be deleted from a project folder
+const profiles = path.join(require('os').tmpdir(), 'figma-align-profiles', require('crypto').createHash('sha1').update(path.resolve(runDir, '..')).digest('hex').slice(0, 10));
 const gameUrl = (view) => {
     const id = crypto.randomUUID();
     const vars = { port: devPort, game: plan.game, uuid: id, uuid8: id.slice(0, 8) };

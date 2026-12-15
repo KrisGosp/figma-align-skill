@@ -32,11 +32,27 @@ const sumB = readJSON(path.join(beforeDir, 'summary.json'));
 const sumA = readJSON(path.join(afterDir, 'summary.json'));
 const optJSON = (f, d) => (f && fs.existsSync(f) ? readJSON(f) : d);
 const accepted = optJSON(opt('--accepted'), []);
-const notes = optJSON(opt('--notes'), []);
+// this run's notes, then the game's (<game dir>/notes.json, next to the plan: classifications that hold for every run)
+const notes = optJSON(opt('--notes'), []).concat(optJSON(path.join(afterDir, '..', '..', 'notes.json'), []));
 const fixplan = optJSON(opt('--fixplan') || path.join(afterDir, 'fixplan.json'), { escalate: [] });
 const ledger = optJSON(opt('--ledger'), { edits: [] });
 const game = gameOf(CFG, afterDir) || path.basename(path.dirname(path.dirname(afterDir)));
 
+// reason codes: a short word in the report, explained once in the legend. Built in; the config's report.reasons adds
+// or rewords them ({ "<code>": "<explanation>" }). A notes.json / accepted.json entry sets one with "kind".
+const REASONS = Object.assign(
+    {
+        offset: 'Value off: the position in the code was a bit off from Figma; fixed by changing the value.',
+        size: 'Size off: the scale or font size in the code differed from Figma; fixed by changing the value.',
+        asset: 'Asset differs: the art we were given (texture, SVG, animation) is not the same as in Figma. No code value sets it: it needs a new export, not a code change.',
+        live: 'Live value: server or session data (counters, history, clock, ids). It never equals the design.',
+        state: 'Different game state: the design shows chips, lists or a mode that the capture does not (or the other way round).',
+        match: 'Wrong match: repeated art was matched with the wrong copy. Not a real difference.',
+        escalated: 'The planner could not tie it to one layout value: see the note next to it.',
+    },
+    (CFG.report && CFG.report.reasons) || {},
+);
+const usedReasons = new Set();
 const matches = (rules, view, state, p) => rules.find((a) => new RegExp(a.match).test(p) && (!a.views || a.views.includes(view)) && (!a.states || a.states.includes(state)));
 const BAD = new Set(['off', 'minor']);
 const isOk = (it) => !!it && /^ok/.test(it.verdict);
@@ -64,7 +80,22 @@ for (const e of edits) {
     }
     e.value = `${e.priority ? '[' + e.priority + '] ' : ''}${e.bucket}.${e.key} ${e.from === undefined || e.from === null ? '(new)' : e.from} → ${e.to}`;
     e.place = `${e.rel}${e.line ? ':' + e.line : ''}`;
+    // the changed lines of the declaration (the ledger keeps its text before and after)
+    const a = e.before.split(/\r?\n/), b = e.after.split(/\r?\n/);
+    e.diff = a.flatMap((l, i) => (l === b[i] ? [] : ['- ' + l.trim(), '+ ' + (b[i] || '').trim()]));
 }
+// links to an edit's line: VS Code (local), and the repository browser when the config's report.sourceUrl is set
+// ({path}, {line}, {branch}; it shows the pushed branch, so the change is there only after a push)
+let BRANCH = '';
+try { BRANCH = require('child_process').execSync('git rev-parse --abbrev-ref HEAD', { cwd: REPO, encoding: 'utf8' }).trim(); } catch (err) {}
+const SOURCE_URL = (CFG.report && CFG.report.sourceUrl) || '';
+const linksOf = (e) => {
+    const abs = path.resolve(REPO, e.rel).replace(/\\/g, '/');
+    const name = path.basename(e.rel) + (e.line ? ':' + e.line : '');
+    let h = `<a href="vscode://file/${encodeURI(abs)}${e.line ? ':' + e.line : ''}" title="${esc(e.place)}">${esc(name)}</a>`;
+    if (SOURCE_URL) h += ` <a class="dim" href="${esc(SOURCE_URL.replace('{path}', encodeURI(e.rel)).replace('{line}', e.line || 1).replace('{branch}', encodeURIComponent(BRANCH)))}">repo</a>`;
+    return h;
+};
 // the applied edits that moved an object: recorded with the edit (objects), else the object's own configuration links
 const editsFor = (view, it) =>
     edits.filter((e) => {
@@ -141,6 +172,7 @@ function rowsOf(s) {
         const x = escalationFor(r.view, row.path);
         if (x) row.escalated = x.reason;
         row.edits = editsFor(r.view, a || b);
+        row.kind = (note && note.kind) || (acc && acc.kind) || (x && row.status !== 'fixed' ? 'escalated' : '');
         rows.push(row);
     };
     const seen = new Set();
@@ -161,6 +193,8 @@ function rowsOf(s) {
         const anc = rows.filter((x) => x.edits.length && x.src === 'game' && row.path.startsWith(x.path + '/')).sort((p, q) => q.path.length - p.path.length)[0];
         if (anc) row.edits = anc.edits;
     }
+    // a fixed row's reason is what its edit changed
+    for (const row of rows) if (!row.kind && row.edits.length) row.kind = row.edits.some((e) => /(^|\.)(scale|scaleX|scaleY|fontSize)$/.test(e.key)) ? 'size' : 'offset';
     const rank = { new: 0, 'still off': 1, 'not matched': 2, fixed: 3 };
     const mag = (row) => Math.max(...[row.b, row.a].filter(Boolean).map((x) => Math.hypot(x.dx || 0, x.dy || 0)));
     rows.sort((p, q) => (rank[p.status] ?? 4) - (rank[q.status] ?? 4) || mag(q) - mag(p));
@@ -168,13 +202,15 @@ function rowsOf(s) {
 }
 
 // ---------- the page
-const where = (x) => (!x ? '<span class="dim">not measured</span>' : x.dx === undefined ? esc(x.verdict) : `${esc(x.verdict)} <b>${fmt(x.dx)}, ${fmt(x.dy)}</b>${x.scale && x.scale !== 1 ? ' ×' + x.scale : ''}`);
+// compact: the offset coloured by its verdict (hover: the verdict)
+const VC = { off: 'bad', minor: 'warn', 'not found': 'nf' };
+const where = (x) => (!x ? '<span class="dim">-</span>' : x.dx === undefined || x.verdict === 'not found' ? `<span class="${VC[x.verdict] || 'dim'}">${esc(x.verdict)}</span>` : `<span class="${VC[x.verdict] || 'ok'}" title="${esc(x.verdict)}">${fmt(x.dx)}, ${fmt(x.dy)}${x.scale && x.scale !== 1 ? ' ×' + x.scale : ''}</span>`);
 const STATUS = { fixed: 'ok', 'still off': 'bad', new: 'bad', 'not matched': 'nf' };
 let h = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Figma align before / after - ${esc(game)}</title><style>
 body{font:13px/1.45 Segoe UI,Arial,sans-serif;background:#1b1b1f;color:#ddd;margin:20px 28px}h1{font-size:20px;margin:0 0 4px}
 h2{font-size:16px;margin:40px 0 6px;border-top:1px solid #444;padding-top:16px}h3{font-size:13px;margin:14px 0 4px;color:#aaa}
 table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #444;padding:3px 8px;text-align:left;vertical-align:top}
-th{background:#2a2a30}a{color:#7ab7ff}.dim{color:#888}.ok{color:#5ad17a}.bad{color:#ff5a5a}.nf{color:#c070ff}
+th{background:#2a2a30}a{color:#7ab7ff}.dim{color:#888}.ok{color:#5ad17a}.warn{color:#ffc800}pre.diff{margin:4px 0;font-size:12px}.bad{color:#ff5a5a}.nf{color:#c070ff}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.pair figure{margin:0}
 .pair figcaption{font-weight:600;margin-bottom:4px}.pair img{width:100%;border:1px solid #333;cursor:zoom-in}
 .port .pair{max-width:1100px}#lb{display:none;position:fixed;inset:0;background:#000d;overflow:auto;cursor:zoom-out;z-index:9}
@@ -195,18 +231,20 @@ for (const s of screens) {
     h += `<td>${s.rB ? s.rB.global.meanAbsDiff : '-'} → ${s.r.global.meanAbsDiff}</td></tr>`;
 }
 h += '</table>';
+h += '<!--REASONS-->';
 
 if (edits.length) {
-    h += '<h2>Configuration edits</h2><table><tr><th>id</th><th>file:line</th><th>value</th><th>DPO</th><th>moves</th><th>status</th></tr>';
+    h += `<details><summary>${edits.length} configuration edits</summary>`;
+    h += '<table><tr><th>id</th><th>file:line</th><th>value</th><th>DPO</th><th>moves</th><th>status</th></tr>';
     for (const e of edits) {
         const moves = Object.entries(e.expect || {}).map(([v, d]) => `${v} ${fmt(d)}`).join(', ');
         h += `<tr><td>${esc(e.id)}</td><td><code>${esc(e.place)}</code>${e.where ? ' <span class="dim">(' + esc(e.where) + ')</span>' : ''}</td><td>${esc(e.value)}</td><td class="dim">${esc(e.dpo)}</td><td>${esc(moves)}</td><td class="${e.status === 'applied' ? 'ok' : 'bad'}">${esc(e.status)}</td></tr>`;
     }
-    h += '</table>';
+    h += '</table></details>';
 } else h += '<p class="dim">No configuration edits were made between the two runs.</p>';
 
 const uncovered = [...(sumA.missing || []), ...(sumA.notInPlan || []).map((x) => 'not in the plan: ' + x), ...(sumA.notCovered || []).map((n) => `${(n.frames || []).join(', ')}: ${n.reason || n.note || ''}`)];
-if (uncovered.length) h += `<h2>Figma frames not compared</h2><pre>${esc(uncovered.join('\n'))}</pre>`;
+if (uncovered.length) h += `<details><summary>${uncovered.length} Figma frames not compared</summary><pre>${esc(uncovered.join('\n'))}</pre></details>`;
 
 for (const s of screens) {
     const { r } = s;
@@ -222,20 +260,29 @@ for (const s of screens) {
     const rows = rowsOf(s);
     const shown = rows.filter((x) => !x.accepted), acc = rows.filter((x) => x.accepted);
     if (shown.length) {
-        h += '<h3>Objects</h3><table><tr><th>status</th><th>object</th><th>before</th><th>after</th><th>fixed by / why</th></tr>';
+        h += '<h3>Objects</h3><table><tr><th>status</th><th>object</th><th>before</th><th>after</th><th>change</th><th>reason</th><th>details</th></tr>';
         for (const x of shown) {
             const why = [
-                ...x.edits.map((e) => `<code>${esc(e.place)}</code> ${esc(e.value)} <span class="dim">(${esc(e.id)})</span>`),
+                ...x.edits.map((e) => `<code>${esc(e.place)}</code> ${esc(e.value)} <span class="dim">(${esc(e.id)})</span>${e.diff.length ? `<pre class="diff">${esc(e.diff.join('\n'))}</pre>` : ''}`),
                 x.note ? esc(x.note) : '',
-                x.escalated && x.status !== 'fixed' ? 'escalated: ' + esc(x.escalated) : '',
+                // a classified note explains the row: the planner's escalation would only repeat it less well
+                x.escalated && x.status !== 'fixed' && !(x.note && x.kind) ? 'escalated: ' + esc(x.escalated) : '',
             ].filter(Boolean);
-            h += `<tr><td class="${STATUS[x.status] || 'dim'}">${esc(x.status)}</td><td title="${esc(x.path)}">${x.src === 'figma' ? '<span class="dim">figma:</span> ' : ''}${esc(short(x.path))}</td><td>${where(x.b)}</td><td>${where(x.a)}</td><td>${why.join('<br>') || '<span class="dim">-</span>'}</td></tr>`;
+            if (x.kind) usedReasons.add(x.kind);
+            const change = x.edits.length ? x.edits.map((e) => `${linksOf(e)} <span class="dim">${esc(e.from)} → ${esc(e.to)}</span>`).join('<br>') : '<span class="dim">-</span>';
+            const first = x.note || (x.escalated && x.status !== 'fixed' ? x.escalated : '') || (x.edits[0] ? x.edits[0].value : '');
+            const details = why.length ? `<details><summary>${esc(first.length > 48 ? first.slice(0, 46) + '…' : first)}</summary>${why.join('<br>')}</details>` : '<span class="dim">-</span>';
+            const reason = x.kind ? `<span title="${esc(REASONS[x.kind] || '')}">${esc(x.kind)}</span>` : '<span class="dim">-</span>';
+            h += `<tr><td class="${STATUS[x.status] || 'dim'}">${esc(x.status)}</td><td title="${esc(x.path)}">${x.src === 'figma' ? '<span class="dim">figma:</span> ' : ''}${esc(short(x.path))}</td><td>${where(x.b)}</td><td>${where(x.a)}</td><td>${change}</td><td>${reason}</td><td>${details}</td></tr>`;
         }
         h += '</table>';
     } else h += '<p class="ok">Nothing flagged in either run.</p>';
     if (acc.length) {
-        h += `<details><summary>${acc.length} accepted as not a layout difference</summary><table><tr><th>object</th><th>before</th><th>after</th><th>reason</th></tr>`;
-        for (const x of acc) h += `<tr><td title="${esc(x.path)}">${esc(short(x.path))}</td><td>${where(x.b)}</td><td>${where(x.a)}</td><td>${esc(x.accepted)}</td></tr>`;
+        h += `<details><summary>${acc.length} accepted as not a layout difference</summary><table><tr><th>object</th><th>before</th><th>after</th><th>reason</th><th>why</th></tr>`;
+        for (const x of acc) {
+            if (x.kind) usedReasons.add(x.kind);
+            h += `<tr><td title="${esc(x.path)}">${esc(short(x.path))}</td><td>${where(x.b)}</td><td>${where(x.a)}</td><td>${esc(x.kind || '-')}</td><td>${esc(x.accepted)}</td></tr>`;
+        }
         h += '</table></details>';
     }
     h += '</section>';
@@ -248,6 +295,8 @@ document.addEventListener('click', function (e) {
 });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape') document.getElementById('lb').style.display = 'none'; });
 </script></body></html>`;
+const legend = [...usedReasons].map((k) => `<tr><td><b>${esc(k)}</b></td><td>${esc(REASONS[k] || 'not in the legend: add it to report.reasons in the config')}</td></tr>`).join('');
+h = h.replace('<!--REASONS-->', legend ? `<h3>Reasons</h3><table>${legend}</table>` : '');
 fs.writeFileSync(outFile, h);
 
 const tally = (k) => screens.reduce((n, s) => n + rowsOf(s).filter((x) => !x.accepted && x.status === k).length, 0);

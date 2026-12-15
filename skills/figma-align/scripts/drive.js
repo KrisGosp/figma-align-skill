@@ -89,6 +89,7 @@ function helpers() {
   const bucketsOf = (${L.buckets || '(v) => v'});
   const getVal = (${L.get || '(v, k) => v[k]'});
   const prioritiesOf = ${L.priorities || 'null'};
+  const overridesOf = ${L.overrides || 'null'};
   const OWNER_RE = ${L.ownerPattern ? `new RegExp(${JSON.stringify(L.ownerPattern)})` : 'null'};
   const CHAIN_STOP = new RegExp(${JSON.stringify(L.chainStop || '^Object$')});
   const ANON = new RegExp(${JSON.stringify(L.anonymousClass || '^$')});
@@ -96,7 +97,7 @@ function helpers() {
   const FALLBACK = ${JSON.stringify(L.fallback || 'defaults')};
   const RESOLVE = ${JSON.stringify((L.resolve && L.resolve[scenario.view]) || [])};`
         : `
-  const isHolder = () => false; const bucketsOf = () => ({}); const getVal = () => undefined; const prioritiesOf = null;
+  const isHolder = () => false; const bucketsOf = () => ({}); const getVal = () => undefined; const prioritiesOf = null; const overridesOf = null;
   const OWNER_RE = null; const CHAIN_STOP = /^Object$/; const ANON = /^$/; const BUCKETS = []; const FALLBACK = 'defaults'; const RESOLVE = [];`;
     return `
 (() => {
@@ -179,6 +180,10 @@ function helpers() {
         e.apv = apv;
       }
     }
+    // conditional overrides (a value that replaces the buckets while a condition holds): per entry active or not,
+    // its priority and its numbers per bucket
+    let ov = null; try { ov = overridesOf ? overridesOf(d) : null; } catch (err) {}
+    if (ov && ov.length) e.ov = ov.map((o) => { const v = {}; for (const b of BUCKETS) { const x = numeric(o.value && o.value[b]); if (x) v[b] = x; } return { on: !!o.active, pr: o.priority || 0, v }; });
     table[link.id] = e;
   };
   // the property name under which an ancestor holds this object
@@ -192,16 +197,28 @@ function helpers() {
     }
     return null;
   };
+  let baseCache = new WeakMap(); // per walk: labels can change between captures
+  const baseLabel = (o) => {
+    if (baseCache.has(o)) return baseCache.get(o);
+    let l = null;
+    if (o.label && typeof o.label === 'string') l = o.label;
+    else if (o.name) l = o.name;
+    else { let a = o.parent; for (let i = 0; a && i < 4 && !l; i++, a = a.parent) l = keyIn(a, o); }
+    l = l || clsName(o);
+    baseCache.set(o, l);
+    return l;
+  };
+  // siblings sharing a label get their index among them (Sprite#3): one path per object, so the planner never groups
+  // different objects under one path
   const labelOf = (o) => {
-    if (o.label && typeof o.label === 'string') return o.label;
-    if (o.name) return o.name;
-    let a = o.parent;
-    for (let i = 0; a && i < 4; i++, a = a.parent) { const k = keyIn(a, o); if (k) return k; }
-    return clsName(o);
+    const l = baseLabel(o);
+    const sib = o.parent && o.parent.children ? o.parent.children.filter((s) => baseLabel(s) === l) : [];
+    return sib.length > 1 ? l + '#' + sib.indexOf(o) : l;
   };
   const canvasRect = () => { const app = APP(); const r = canvasOf(app).getBoundingClientRect(); const s = screenOf(app); return { r, sx: r.width / s.width, sy: r.height / s.height }; };
   // every visible display object in render order: cb(o, labels, depth, parentIndex) returns the index for its children
   const walk = (cb) => {
+    baseCache = new WeakMap();
     const app = APP();
     let n = 0;
     const rec = (o, labels, depth, pi) => {

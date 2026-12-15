@@ -107,6 +107,9 @@ every screen will have (a live value, random art) belongs in the plan's `ignore`
 - a size difference on text where the Figma text is a different font, weight or wording: not a font size error;
 - a low score on repeated art (grid cells) with a large offset: matched the wrong cell;
 - the wrong variant: compare the `alt` results; the variant with the fewest findings is the one the game runs.
+Give accepted and notes entries a reason code, `"kind"`: `asset` (the art we were given differs from Figma: no code
+value sets it), `live`, `state`, `match` (wrong copy of repeated art), or one of the config's `report.reasons`. A
+classification that holds for every run goes in `$W/notes.json` (same format as a run's notes).
 Keep as findings: offsets and size differences of the same art, elements present on one side only, different art
 or wording in the same place.
 
@@ -129,6 +132,8 @@ aligned views where they are: the shared bucket when its views agree, else the v
 starts as a copy of the bucket the view read before, unless that is the fallback). A child is not moved when its
 ancestor moves in the same view. Read the plan: an edit "also moves" a view that was not measured only when they share
 the bucket; check that view is meant to move too.
+**Overrides** (`layout.overrides`): when an active override gives a view its value, the edit goes into that override's
+buckets (`[override N]` in the plan; `apply-fixes` finds the override decorator whose buckets hold the old value).
 `ESCALATE` lines are findings the planner cannot fix by itself (no layout value positions or sizes the object, several
 match, the offset differs per screen, or the value was already edited twice). Read the owner view's code (`owner`) to
 find where the position comes from; fix it in the layout declaration if it reads one, else leave it for the report.
@@ -185,7 +190,8 @@ It writes `<final run>/before-after.html`, one self-contained file (about 1 MB p
 view the BEFORE and AFTER overlays (Figma 100%, game 50%) side by side, every flagged object with its offset / size
 before -> after and status (fixed / still off / new / not matched), the edit that fixed it (file:line, bucket.key
 from -> to) or the reason it is still off (notes, escalation), the accepted false positives apart, and every ledger
-edit between the two runs. Look at the page before you hand it over: every "new" row is a regression to explain or
+edit between the two runs, one compact row per object (status, object, before / after offsets, the edited line as a VS Code link with from -> to, the reason: `offset` / `size` for an edit, else the entries' `kind` or `escalated`; details and the diff fold out) with a legend of
+the codes used. It also reads `$W/notes.json`. Look at the page before you hand it over: every "new" row is a regression to explain or
 revert. Give the user its full path.
 
 ## 6. Step types (drive.js)
@@ -197,7 +203,7 @@ value | add | mul }]}` (runtime layout change, for previews and the self-test; a
 `textStyle.fontSize` changes the resolved style object), `navigate {url}`, `reload`, `rotate {width, height}`, `wheel`,
 `cast {ms}`, `doctor`.
 Label paths: each object's `label` / `name`, else the property that holds it in its parent (`ButtonsView/spinButton`),
-else its class. The dump (`cap_<state>.json`) has per object: box (CSS px), local x / y, parent scale, owner view,
+else its class; siblings sharing a label get their index (`Sprite#3`). The dump (`cap_<state>.json`) has per object: box (CSS px), local x / y, parent scale, owner view,
 `cfg` (static links), `pr` (probe effects: per holder key, [local x, local y, screen x, screen y] per unit), `sz`
 (size links: `{ dpo, key, kind: scale | font, same, pos }`), `sc` (own scale when not 1), `fs` (font size of a text),
 `wo` (world origin, CSS px).

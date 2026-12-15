@@ -1,6 +1,6 @@
 {
   "name": "pixi-figma-align",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": { "name": "KrisGosp" },
   "repository": "https://github.com/KrisGosp/figma-align-skill",
   "description": "Check and fix the alignment of a PixiJS game against Figma frames: captures every screen at the design size, measures every PIXI object (position and size), fixes the layout values, and proves it with before / after overlays.",

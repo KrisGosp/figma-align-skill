@@ -30,7 +30,7 @@ if (!SRC.fix && !argv.includes('--revert') && !argv.includes('--locate')) {
 if (SRC.style !== 'decorator') throw new Error(`source.style "${SRC.style}" is not supported (supported: decorator)`);
 if (!SRC.decorators || !SRC.decorators.default) throw new Error('source.decorators.default (the decorator that declares a holder) is missing in the config');
 const DECO = SRC.decorators;
-const DECO_NAMES = [DECO.default, DECO.modify, DECO.priority].filter(Boolean);
+const DECO_NAMES = [DECO.default, DECO.modify, DECO.priority, DECO.override].filter(Boolean);
 const EXCLUDE = new RegExp(`^(${SRC.exclude})$`);
 const EXT = new RegExp(`(${SRC.extensions.map((e) => e.replace('.', '\\.')).join('|')})$`);
 const readOnly = (f) => SRC.readOnly.some((r) => path.relative(path.resolve(REPO, r), f).split(/[\\/]/)[0] !== '..' && !path.isAbsolute(path.relative(path.resolve(REPO, r), f)));
@@ -238,7 +238,34 @@ function propText(t, objOpen, bucketName, key) {
 }
 
 // apply one op to the decorator block text; returns the new block text
+// the bucket object of the override decorator that holds op's old value: any top-level object literal among its
+// arguments (the condition comes first, the buckets after) whose op.bucket has op.key = op.from
+function overrideObject(block, decos, op) {
+    const keys = op.key.split('.');
+    for (const d of decos.filter((x) => x.name === DECO.override)) {
+        const close = d.end - 1;
+        for (let i = d.arg; i < close; ) {
+            const c = block[i];
+            if (c === '"' || c === "'" || c === '`') i = skipString(block, i);
+            else if (c === '(' || c === '[') i = matchClose(block, i) + 1;
+            else if (c === '{') {
+                const text = keys.length > 1 ? (propText(block, i, op.bucket, keys[0]) !== null ? 'nested' : null) : propText(block, i, op.bucket, op.key);
+                if (text !== null && (keys.length > 1 || Number(text) === op.from)) return i;
+                i = matchClose(block, i) + 1;
+            } else i++;
+        }
+    }
+    throw new Error(`no @${DECO.override} holds ${op.bucket}.${op.key} = ${op.from}`);
+}
+
 function applyOp(block, decos, op, eol) {
+    if (op.override) {
+        if (!DECO.override) throw new Error('the plan edits an override, but source.decorators.override is not set');
+        const objOpen = overrideObject(block, decos, op);
+        const keys = op.key.split('.');
+        const bucket = objectProps(block, objOpen).find((p) => p.name === op.bucket);
+        return setPath(block, bucket.valueStart, keys, op.to, op.from, eol, null);
+    }
     let target = decos.find((d) => (op.priority ? d.name === DECO.priority : d.name === DECO.modify)) || decos.find((d) => !op.priority && d.name === DECO.default);
     if (!target) throw new Error(op.priority ? `no @${DECO.priority} for ${op.priority}` : `no @${DECO_NAMES.filter((n) => n !== DECO.priority).join(' / @')}`);
     // positions are relative to the block
@@ -366,7 +393,7 @@ async function main() {
                     const rel = decos.map((d) => ({ ...d, start: d.start - span.start, end: d.end - span.start, arg: d.arg - span.start }));
                     const nb = applyOp(block, rel, op, eol);
                     t = t.slice(0, span.start) + nb + t.slice(span.end);
-                    ledger.edits.push({ id: `L${ledger.edits.length + 1}`, editId: ed.id, iteration: Number(opt('--iteration') || 0), dpo: ed.dpo, key: op.key, bucket: op.bucket, from: op.from, to: op.to, priority: op.priority || null, file, before: block, after: nb, expect: ed.expect, run: plan.run, objects: [...new Set((ed.because || []).map((b) => `${b.view}|${b.path}`))], at: new Date().toISOString(), status: dry ? 'dry' : 'applied' });
+                    ledger.edits.push({ id: `L${ledger.edits.length + 1}`, editId: ed.id, iteration: Number(opt('--iteration') || 0), dpo: ed.dpo, key: op.key, bucket: op.bucket, from: op.from, to: op.to, priority: op.priority || null, override: op.override || null, file, before: block, after: nb, expect: ed.expect, run: plan.run, objects: [...new Set((ed.because || []).map((b) => `${b.view}|${b.path}`))], at: new Date().toISOString(), status: dry ? 'dry' : 'applied' });
                 }
             } catch (err) {
                 console.log(`${ed.id} ${ed.dpo}: SKIPPED, ${err.message}`);

@@ -365,6 +365,18 @@ const valueIn = (st, view, key) => {
     const s = src(st, view, key);
     return st.pd[s] ? st.pd[s][key] : undefined;
 };
+// the active override (layout.overrides) that gives a view its value for key: the highest priority wins, the later
+// one on a tie; it reads its own buckets the way the view reads the holder's (layout.resolve)
+function activeOverride(info, view, key) {
+    let best = null;
+    (info && info.ov ? info.ov : []).forEach((o, idx) => {
+        if (!o.on) return;
+        const b = resolveBucket(LAYOUT, view, (x) => !!o.v[x], (x) => !!o.v[x] && o.v[x][key] !== undefined);
+        const from = o.v[b] ? o.v[b][key] : undefined;
+        if (from !== undefined && (!best || o.pr >= best.pr)) best = { idx, pr: o.pr, bucket: b, from };
+    });
+    return best;
+}
 function planBuckets(info, key, want) {
     const base = sim(info, []);
     const before = Object.fromEntries(VIEWS.map((v) => [v, valueIn(base, v, key)]));
@@ -433,12 +445,13 @@ for (const w of wants.values()) {
     const info = dpoInfo(w.dpo, { dump: (summary.results.find((r) => r.tag === firstHit.tag) || {}).dump });
     const want = {};
     let conflict = null;
+    const ovOf = (v) => activeOverride(info, v, w.key);
     for (const [v, list] of Object.entries(w.views)) {
         if (w.size) {
             // a size: the value this view reads now times the wanted ratio (fontSize whole px, scale 3 decimals)
             const rs = list.map((x) => x.ratio);
             if (Math.max(...rs) - Math.min(...rs) > 0.015) conflict = `${v}: objects want x${[...new Set(rs.map((r) => r.toFixed(3)))].join(' / x')}`;
-            const now = info ? valueIn(sim(info, []), v, w.key) : undefined;
+            const now = !info ? undefined : ovOf(v) ? ovOf(v).from : valueIn(sim(info, []), v, w.key);
             if (typeof now !== 'number') continue;
             const r = median(rs);
             want[v] = rnd((w.size === 'font' ? Math.round(now * r) : Math.round(now * r * 1000) / 1000) - now);
@@ -466,13 +479,33 @@ for (const w of wants.values()) {
         escalate.push({ ...base, reason: `already edited ${times} times and still off: check by eye` });
         continue;
     }
-    const plan = planBuckets(info, w.key, want);
+    // a view whose value comes from an active override is edited in that override: a bucket edit would change nothing
+    const ovViews = Object.keys(want).filter((v) => ovOf(v));
+    const ovGroups = {};
+    for (const v of ovViews) {
+        const o = ovOf(v);
+        (ovGroups[o.idx + '|' + o.bucket] = ovGroups[o.idx + '|' + o.bucket] || { o, ds: new Set() }).ds.add(want[v]);
+    }
+    if (Object.values(ovGroups).some((g) => g.ds.size > 1)) {
+        escalate.push({ ...base, reason: 'views that read one override value want different changes' });
+        continue;
+    }
+    const ovOps = Object.values(ovGroups)
+        .filter((g) => [...g.ds][0] !== 0)
+        .map((g) => ({ bucket: g.o.bucket, key: w.key, from: g.o.from, to: rnd(g.o.from + [...g.ds][0]), override: { index: g.o.idx, priority: g.o.pr } }));
+    const rest = Object.fromEntries(Object.entries(want).filter(([v]) => !ovViews.includes(v)));
+    const plan = Object.values(rest).some((d) => d !== 0) ? planBuckets(info, w.key, rest) : { ops: [], moves: {} };
+    if (plan) {
+        plan.ops.push(...ovOps);
+        for (const v of ovViews) if (want[v]) plan.moves[v] = want[v];
+    }
     if (!plan) {
         escalate.push({ ...base, reason: 'no bucket edit gives every view its change' });
         continue;
     }
     const priority = info.ap !== undefined && info.priorities ? info.priorities[info.ap].feature : null;
     for (const op of plan.ops) {
+        if (op.override) continue;
         // a key the active priority entry declares is written there: its value overrides the default one
         if (priority && info.apv && info.apv[op.bucket] && info.apv[op.bucket][w.key] !== undefined) op.priority = priority;
     }
@@ -491,7 +524,7 @@ for (const w of wants.values()) {
 const out = { created: new Date().toISOString(), run: path.resolve(runDir), minScore, minPx, minSize, edits, escalate, dropped };
 fs.writeFileSync(path.join(runDir, 'fixplan.json'), JSON.stringify(out, null, 1));
 for (const e of edits) {
-    const ops = e.ops.map((o) => `${o.priority ? '[' + o.priority + '] ' : ''}${o.bucket}.${o.key}: ${o.from === undefined ? '(new)' : o.from} -> ${o.to}${o.copyFrom ? ' (copy of ' + o.copyFrom + ')' : ''}${o.propFrom ? ' (' + o.key.split('.')[0] + ' copied from ' + o.propFrom + ')' : ''}`).join('; ');
+    const ops = e.ops.map((o) => `${o.priority ? '[' + o.priority + '] ' : ''}${o.override ? '[override ' + o.override.index + '] ' : ''}${o.bucket}.${o.key}: ${o.from === undefined ? '(new)' : o.from} -> ${o.to}${o.copyFrom ? ' (copy of ' + o.copyFrom + ')' : ''}${o.propFrom ? ' (' + o.key.split('.')[0] + ' copied from ' + o.propFrom + ')' : ''}`).join('; ');
     const why = [...new Set(e.because.map((b) => `${label(b.path)} ${b.axis === 'size' ? 'size x' + b.scale : b.axis + ' ' + (b.axis === 'x' ? b.dx : b.dy)} in ${b.state}/${b.view}`))].join(', ');
     console.log(`${e.id} ${e.dpo}  ${ops}`);
     console.log(`    because ${why}  (${e.how})${e.alsoMoves.length ? '  also moves ' + e.alsoMoves.join(', ') + ' (not measured)' : ''}`);

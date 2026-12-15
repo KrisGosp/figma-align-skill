@@ -10,7 +10,7 @@ game. Expressions are JavaScript evaluated **in the page** (strings); functions 
 <ws>/<Game>/plan.json      which game state is which Figma frame (written by the figma-align skill)
 <ws>/<Game>/figma/         frames.json, frames/*.png, meta/*.xml
 <ws>/<Game>/runs/<run>/    captures, comparisons, reports
-<ws>/<Game>/ledger.json, accepted.json
+<ws>/<Game>/ledger.json, accepted.json, notes.json
 ```
 
 ## Fields
@@ -45,6 +45,7 @@ game. Expressions are JavaScript evaluated **in the page** (strings); functions 
 | `layout.buckets` | yes | `(v) => ({ bucketName: { key: value } })`: the holder's buckets, **mutable** (the probe changes them) |
 | `layout.get` | yes | `(v, key) => value`: the value the current view resolves |
 | `layout.priorities` | no | `(v) => ({ list: [{ feature, priority, value }], active }) \| null`: override layers that replace buckets |
+| `layout.overrides` | no | `(v) => [{ active, priority, value }]`: conditional overrides (a buckets object that replaces the holder's buckets while its condition holds; the highest active priority wins). Edits go into the active one; needs `source.decorators.override` |
 | `layout.ownerPattern` | no | regex on class names of objects that hold holders (e.g. `Settings$`). Empty: any plain object holding one |
 | `layout.chainStop` | no | regex: class names where a holder's class chain stops (`^(BaseSettings\|Object)$`) |
 | `layout.anonymousClass` | no | regex: class names that name nothing (the inner class a class factory returns); skipped for ids and source lookup |
@@ -52,11 +53,13 @@ game. Expressions are JavaScript evaluated **in the page** (strings); functions 
 | `layout.resolve.<view>` | yes | how the view picks a bucket: ordered rules `{ if, read }`: the first rule whose `if` bucket exists decides; the first bucket of `read` that has the key wins; the fallback always does |
 | `source.fix` | yes | may the skill edit the layout sources (false = report-only) |
 | `source.style` | if fix | `"decorator"`: a class property whose holder is declared by a decorator taking an object of buckets |
-| `source.decorators` | if fix | `{ default, modify, priority }` decorator names, e.g. `{ "default": "Layout", "modify": "LayoutOverride", "priority": "LayoutPriority" }` (modify / priority optional) |
+| `source.decorators` | if fix | `{ default, modify, priority }` decorator names, e.g. `{ "default": "Layout", "modify": "LayoutOverride", "priority": "LayoutPriority" }` (modify / priority optional). `override`: the decorator of `layout.overrides`, taking the condition first and the buckets object after it, e.g. `@LayoutWhen(() => settings.compact, { portrait: { y: 420 } })` |
 | `source.roots` | if fix | folders (relative to the root) that contain the layout sources |
 | `source.extensions`, `source.exclude` | no | file types (`[".ts"]`), folder names to skip (regex alternation) |
 | `source.readOnly` | no | folders never written (shared platform code, vendored packages) |
 | `source.lint` | no | the formatter / linter to run on changed files: `{files}` |
+| `report.reasons` | no | `{ "<code>": "<explanation>" }`: reason codes for the before / after page, added to the built-in `asset`, `live`, `state`, `match`, `escalated` |
+| `report.sourceUrl` | no | link from each edit to the repository browser: `{path}`, `{line}`, `{branch}` (shows the pushed branch). Every edit also links to VS Code (`vscode://file/...`) |
 | `figma.fileKey` | no | the Figma file of the designs |
 
 ## Example: resolution rules

@@ -57,6 +57,9 @@ value that sets them.
   stops (`chainStop`: the shared base class), anonymous factory classes (`anonymousClass`: the name a class factory
   gives its inner class, if it is the same for all).
 - **Overrides:** priority / feature layers that replace buckets at runtime -> `layout.priorities`.
+  Conditional overrides (a decorator taking a condition and a buckets object, active while the condition holds) ->
+  `layout.overrides` and `source.decorators.override`. Search for every decorator a holder can carry: a missed one
+  makes the planner edit values the game never reads.
 - **Source:** how holders are declared. A decorator on a class property taking an object of buckets
   (`@Layout({ base: {...}, phone: {...} })`, maybe with override / priority decorators) is `source.style:
   "decorator"` with the decorator names. The folders that contain them -> `source.roots`; shared code the team does
